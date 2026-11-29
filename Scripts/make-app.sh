@@ -87,10 +87,22 @@ if [ -z "$SIGN_IDENTITY" ] && [ -z "${CI:-}" ] && [ -f "$DEFAULT_KEYCHAIN" ]; th
 fi
 SIGNED="ad-hoc"
 if [ -n "$SIGN_IDENTITY" ] && [ -f "$SIGN_KEYCHAIN" ] && [ -n "$SIGN_PASSWORD" ]; then
-    security unlock-keychain -p "$SIGN_PASSWORD" "$SIGN_KEYCHAIN" 2>/dev/null || true
+    if [ -n "${PB_SIGNING_KEYCHAIN:-}" ]; then
+        # 外部指定的钥匙串（CI）：登记进搜索列表，codesign 找私钥要靠它
+        security list-keychains -d user -s "$SIGN_KEYCHAIN" $(security list-keychains -d user | tr -d '"') 2>/dev/null || true
+    fi
+    security unlock-keychain -p "$SIGN_PASSWORD" "$SIGN_KEYCHAIN"
     if security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null | grep -q "\"$SIGN_IDENTITY\""; then
-        codesign --force --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$APP"
-        SIGNED="$SIGN_IDENTITY"
+        if codesign --force --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$APP"; then
+            SIGNED="$SIGN_IDENTITY"
+        else
+            echo "⚠ 自签证书签名失败，诊断信息："
+            security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>&1 | sed 's/^/    /'
+            security show-keychain-info "$SIGN_KEYCHAIN" 2>&1 | sed 's/^/    /'
+            if [ -n "${CI:-}" ]; then
+                echo "✘ CI 上签名失败：没有稳定身份的包会让用户的系统权限在更新后失效，中止发布"; exit 1
+            fi
+        fi
     fi
 fi
 if [ "$SIGNED" = "ad-hoc" ]; then
