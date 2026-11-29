@@ -20,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // 诊断：打印屏幕录制权限状态后退出（排查「明明授权了却不生效」这类问题）
+        if CommandLine.arguments.contains("--check-screen-capture") {
+            print(CGPreflightScreenCaptureAccess() ? "screen capture: granted" : "screen capture: denied")
+            exit(0)
+        }
         // 菜单栏常驻：Info.plist 的 LSUIElement 是主开关；这里兜底 swift run（无 bundle）
         NSApp.setActivationPolicy(.accessory)
         // 系统注销/关机可能先于 applicationShouldTerminate 触发；workspace 的通知中心才是正确的
@@ -70,6 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PinWindowController.shared.restoreState()
         // 菜单栏红色停止按钮提前占位（隐藏），录制时显示在应用图标旁边而不是状态项最左端
         Task { @MainActor in RecordingStatusItem.shared.prepare() }
+        // 屏幕录制权限引导：首次启动未授权时自动弹出；「重新启动」按钮走这里
+        ScreenRecordingPermissionController.shared.onRequestRestart = { [weak self] in
+            self?.relaunchFromMenuBar()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            ScreenRecordingPermissionController.shared.showOnLaunchIfNeeded()
+        }
         let hotKeyStatus = GlobalHotKeys.shared.captureStatus
         if !hotKeyStatus.isOK, hotKeyStatus != .suspended {
             // 启动即冲突时给一次可见提示；详细状态在设置页
@@ -119,6 +131,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: 仅状态栏菜单退出
+
+    /// 权限引导窗的「重新启动」：屏幕录制权限要重启进程才生效。先派一个会在本进程退出后拉起应用的子进程
+    @MainActor
+    func relaunchFromMenuBar() {
+        let bundlePath = Bundle.main.bundlePath
+        guard bundlePath.hasSuffix(".app") else {
+            quitFromMenuBar()   // 裸跑二进制没有 bundle，只能退出
+            return
+        }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 0.6; open \"\(bundlePath)\""]
+        try? task.run()
+        quitFromMenuBar()
+    }
 
     @MainActor
     func quitFromMenuBar() {

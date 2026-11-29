@@ -3,6 +3,17 @@
 本文件记录 PicBench 的显著变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 v0.14 及更早的版本以 **PicWorkbench** 名义发布；从 1.0.0 起更名为 **PicBench**。
 
+## [1.0.1] - 2026-11-29
+
+### 新增
+- **屏幕录制权限引导**：首次启动自动弹出引导窗（「打开系统设置」一键直达、回到应用自动重新检测、授权后提示重启）；截图 / GIF / 长截图未授权时也弹出引导，不再只是提示一条文字。设置 → 截图 显示权限状态。
+- **开机自启动**：设置 → 交互 新增开关（基于系统登录项，`SMAppService`）。
+- **DMG 安装包**：发布包改为 `PicBench.dmg`（拖进 Applications 即安装），zip 仍作为备用下载。
+
+### 变更
+- **签名身份稳定**：发布包改用自签代码签名证书（此前为 ad-hoc）。屏幕录制等权限在版本更新后不再失效；Gatekeeper 的「仍要打开」仍需每个新下载的版本操作一次。
+- 诊断：`PicBench.app/Contents/MacOS/PicBench --check-screen-capture` 可打印屏幕录制权限状态。
+
 ## [1.0.0] - 2026-11-29
 
 首个以 PicBench 名义公开发布的版本。

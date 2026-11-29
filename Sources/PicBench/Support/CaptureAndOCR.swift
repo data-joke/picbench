@@ -2,31 +2,6 @@ import AppKit
 import ImageIO
 import PicCore
 
-// MARK: - 截图 MVP（screencapture 交互选区 → 剪贴板 → 打开）
-
-enum CaptureService {
-    /// 系统截图工具交互选区，结果进剪贴板；完成后回调（主线程，captured=确实截到新图）。
-    /// 以「退出码 0 且剪贴板 changeCount 变化」判定成功——此前取消截图会把旧剪贴板内容误当结果打开。
-    static func interactiveCaptureToClipboard(completion: @escaping (Bool) -> Void) {
-        let changeCountBefore = NSPasteboard.general.changeCount
-        DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            process.arguments = ["-i", "-c"]
-            do {
-                try process.run()
-            } catch {
-                DispatchQueue.main.async { completion(false) }
-                return
-            }
-            process.waitUntilExit()
-            let captured = process.terminationStatus == 0
-                && NSPasteboard.general.changeCount != changeCountBefore
-            DispatchQueue.main.async { completion(captured) }
-        }
-    }
-}
-
 // MARK: - 贴图置顶（无边框浮动小窗）
 
 /// 无边框贴图面板：可成为 key（标注快捷键需要），但不激活宿主 App。

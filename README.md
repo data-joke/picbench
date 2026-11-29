@@ -8,13 +8,13 @@
 
 ## 下载
 
-**[下载 PicBench.zip](https://github.com/data-joke/picbench/releases/latest/download/PicBench.zip)** · [所有版本](https://github.com/data-joke/picbench/releases)
+**[下载 PicBench.dmg](https://github.com/data-joke/picbench/releases/latest/download/PicBench.dmg)** · [所有版本](https://github.com/data-joke/picbench/releases)
 
 支持 macOS 14 及以上，Apple Silicon 与 Intel。
 
-1. 解压后把 `PicBench.app` 拖进「应用程序」。
+1. 打开 `PicBench.dmg`，把 `PicBench.app` 拖进「Applications」。
 2. 首次打开若提示「无法验证」，到 系统设置 → 隐私与安全性 点「仍要打开」（或在终端执行 `xattr -dr com.apple.quarantine /Applications/PicBench.app`）。
-3. PicBench 是菜单栏应用：没有 Dock 图标，启动后从屏幕右上角的状态栏图标菜单打开文件、设置或退出；截图和 GIF 录制需要授权一次「屏幕录制」。
+3. 首次启动会引导授权「屏幕录制」（截图、GIF 录制、长截图需要）；PicBench 是菜单栏应用，没有 Dock 图标，从屏幕右上角的状态栏图标菜单打开文件、设置或退出。
 
 ## 功能
 
@@ -24,6 +24,7 @@
 - **GIF 录制**：`⌃⌘G` 框选即录，帧率和尺寸可设置，菜单栏红色按钮一键停止，完成后自动复制到剪贴板。
 - **长截图 / OCR**：`⌃⌘L` 滚动拼接长图，`⇧⌘T` 识别图中文字。
 - **编辑与导出**：裁剪、调整、水印，导出 PNG / JPEG / HEIC / TIFF / PDF；`⇧⌘B` 批量转换、缩放、水印、重命名。
+- **开机自启动**：设置 → 交互 里可开启，同步显示在系统的「登录项」中。
 
 ## 常用快捷键
 

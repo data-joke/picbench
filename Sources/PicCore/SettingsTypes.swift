@@ -152,6 +152,8 @@ public struct SettingsSnapshot: Codable, Equatable {
     /// GIF 录制帧率 / 最大宽度（设置→截图；默认值即此前固定行为）
     public var gifFrameRate: GifFrameRate = .fps10
     public var gifMaxWidth: GifMaxWidth = .w720
+    /// 用户在屏幕录制权限引导窗点过「暂不」：启动时不再自动弹，使用截图类功能时才弹
+    public var screenRecordingPromptDismissed: Bool = false
     /// 上次截图选区（全局 AppKit 坐标；用于「重复上次截图」）
     public var lastCaptureRegion: CGRect? = nil
     /// 上次导出的质量 / 长边限制
@@ -206,6 +208,7 @@ public struct SettingsSnapshot: Codable, Equatable {
         showCursorInCaptures = (try? c.decodeIfPresent(Bool.self, forKey: .showCursorInCaptures)) ?? false
         gifFrameRate = (try? c.decodeIfPresent(GifFrameRate.self, forKey: .gifFrameRate)) ?? .fps10
         gifMaxWidth = (try? c.decodeIfPresent(GifMaxWidth.self, forKey: .gifMaxWidth)) ?? .w720
+        screenRecordingPromptDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .screenRecordingPromptDismissed)) ?? false
         lastCaptureRegion = (try? c.decodeIfPresent(CGRect.self, forKey: .lastCaptureRegion)) ?? nil
         lastExportQuality = (try? c.decodeIfPresent(Double.self, forKey: .lastExportQuality)) ?? 0.9
         lastExportLimitEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lastExportLimitEnabled)) ?? false

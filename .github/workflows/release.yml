@@ -19,20 +19,50 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           echo "Using ${XCODE:-default Xcode}"
           [ -n "$XCODE" ] && sudo xcode-select -s "$XCODE"
+      - name: Import signing certificate
+        # 自签代码签名证书（Secrets: PB_SIGNING_CERT_P12 = p12 的 base64，PB_SIGNING_CERT_PASSWORD）。
+        # 身份稳定 → 屏幕录制等权限在版本更新后仍有效；没有 Secrets 时回退 ad-hoc 签名。
+        env:
+          P12_BASE64: ${{ secrets.PB_SIGNING_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.PB_SIGNING_CERT_PASSWORD }}
+        run: |
+          if [ -z "$P12_BASE64" ]; then
+            echo "no signing certificate configured; make-app.sh will fall back to ad-hoc signing"
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/picbench-signing.keychain-db"
+          KCPW="$(uuidgen)"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          rm -f "$RUNNER_TEMP/signing.p12"
+          {
+            echo "PB_SIGNING_KEYCHAIN=$KC"
+            echo "PB_SIGNING_KEYCHAIN_PASSWORD=$KCPW"
+            echo "PB_SIGNING_IDENTITY=PicBench Self-Signed Signing"
+          } >> "$GITHUB_ENV"
       - name: Build app
         run: Scripts/make-app.sh
       - name: Package
-        # 资产名固定为 PicBench.zip，README 的 releases/latest/download/ 直链依赖这个名字；
-        # sha256 写相对文件名，下载后可直接 shasum -c
+        # DMG 为主（拖进 Applications 即安装），zip 备用；资产名固定，README 直链依赖 PicBench.dmg。
+        # sha256 写相对文件名，下载后可直接 shasum -c。
         run: |
+          Scripts/make-dmg.sh
           ditto -c -k --sequesterRsrc --keepParent dist/PicBench.app dist/PicBench.zip
-          cd dist && shasum -a 256 PicBench.zip > PicBench.zip.sha256
+          cd dist
+          shasum -a 256 PicBench.dmg > PicBench.dmg.sha256
+          shasum -a 256 PicBench.zip > PicBench.zip.sha256
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: PicBench-${{ github.ref_name }}
           path: |
+            dist/PicBench.dmg
             dist/PicBench.zip
+            dist/PicBench.dmg.sha256
             dist/PicBench.zip.sha256
       - name: Release notes
         # 发版说明取 CHANGELOG 顶部第一个版本小节
@@ -44,6 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
+            dist/PicBench.dmg dist/PicBench.dmg.sha256 \
             dist/PicBench.zip dist/PicBench.zip.sha256 \
             --title "PicBench ${GITHUB_REF_NAME}" \
             --notes-file dist/notes.md \

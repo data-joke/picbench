@@ -185,6 +185,32 @@ final class AppModel: NSObject, ObservableObject {
         #endif
     }
 
+    /// 屏幕录制权限状态（设置页展示；从系统设置切回时刷新）
+    @Published var screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
+
+    /// 开机自启动（系统登录项；状态以 SMAppService 为准，不写入设置快照）
+    @Published private(set) var launchAtLogin = LaunchAtLogin.state == .enabled
+
+    func setLaunchAtLogin(_ on: Bool) {
+        do {
+            try LaunchAtLogin.setEnabled(on)
+        } catch {
+            // 常见原因：用户在「登录项」里关过（需要重新批准）、应用不在「应用程序」文件夹里
+            showToast(LaunchAtLogin.state == .requiresApproval
+                      ? L10n.t("开机自启动需要在 系统设置 → 通用 → 登录项与扩展 中允许 PicBench")
+                      : L10n.t("设置开机自启动失败：%@", error.localizedDescription))
+        }
+        launchAtLogin = LaunchAtLogin.state == .enabled
+    }
+
+    /// 截图 / GIF / 长截图前的权限检查：未授权则弹出引导窗（带「打开系统设置」），本次操作中止。
+    /// 此前只弹一条 toast 并静默回退到系统 screencapture 命令，用户不知道该去哪里授权。
+    private func ensureScreenRecordingPermission() -> Bool {
+        if CaptureGrabber.preflightAuthorized || Self.skipsCapturePermissionCheck { return true }
+        ScreenRecordingPermissionController.shared.show()
+        return false
+    }
+
     // MARK: - Init
 
     override init() {
@@ -1113,15 +1139,7 @@ final class AppModel: NSObject, ObservableObject {
             }
             return
         }
-        // 屏幕录制授权：预检 → 请求 → 仍拒绝则回退系统 screencapture 老路径（功能不失效）
-        if !CaptureGrabber.preflightAuthorized, !Self.skipsCapturePermissionCheck {
-            let granted = CaptureGrabber.requestAccess()
-            if !granted {
-                showToast(L10n.t("未授权屏幕录制，已回退系统截图（可在 系统设置→隐私与安全性 中授权）"))
-                legacyCapture()
-                return
-            }
-        }
+        guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
         CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
                                               showCursor: snapshot.showCursorInCaptures,
@@ -1295,13 +1313,7 @@ final class AppModel: NSObject, ObservableObject {
             showToast(L10n.t("正在录制 GIF，请先停止录制"))
             return
         }
-        if !CaptureGrabber.preflightAuthorized, !Self.skipsCapturePermissionCheck {
-            let granted = CaptureGrabber.requestAccess()
-            guard granted else {
-                showToast(L10n.t("未授权屏幕录制，无法全屏截图"))
-                return
-            }
-        }
+        guard ensureScreenRecordingPermission() else { return }
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
             ?? NSScreen.main
         guard let screen else {
@@ -1348,13 +1360,7 @@ final class AppModel: NSObject, ObservableObject {
             captureScreenArea()
             return
         }
-        if !CaptureGrabber.preflightAuthorized, !Self.skipsCapturePermissionCheck {
-            let granted = CaptureGrabber.requestAccess()
-            guard granted else {
-                showToast(L10n.t("未授权屏幕录制，无法截图"))
-                return
-            }
-        }
+        guard ensureScreenRecordingPermission() else { return }
         Task { @MainActor in
             do {
                 let image = try await CaptureGrabber.grab(
@@ -1376,13 +1382,7 @@ final class AppModel: NSObject, ObservableObject {
             showToast(L10n.t("正在录制 GIF，请先停止录制"))
             return
         }
-        if !CaptureGrabber.preflightAuthorized, !Self.skipsCapturePermissionCheck {
-            let granted = CaptureGrabber.requestAccess()
-            if !granted {
-                showToast(L10n.t("滚动长截图需要屏幕录制权限（系统设置→隐私与安全性）"))
-                return
-            }
-        }
+        guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
         CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
                                               autoScroll: true,
@@ -1449,13 +1449,7 @@ final class AppModel: NSObject, ObservableObject {
             showToast(L10n.t("正在录制 GIF，请先停止录制"))
             return
         }
-        if !CaptureGrabber.preflightAuthorized {
-            let granted = CaptureGrabber.requestAccess()
-            if !granted {
-                showToast(L10n.t("GIF 录制需要屏幕录制权限（系统设置→隐私与安全性）"))
-                return
-            }
-        }
+        guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
         CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
                                               showCursor: snapshot.showCursorInCaptures,
@@ -1575,23 +1569,6 @@ final class AppModel: NSObject, ObservableObject {
             }
         }
         return true
-    }
-
-    /// 系统 screencapture 老路径（无授权时的回退；体验受限但可用）
-    private func legacyCapture() {
-        CaptureService.interactiveCaptureToClipboard { [weak self] captured in
-            guard let self, captured else {
-                self?.showToast(L10n.t("已取消截图"))
-                return
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                if ClipboardService.read() != nil {
-                    self.pasteFromClipboard()
-                    if !self.isAnnotateMode { self.toggleAnnotateMode() }
-                    MainWindowPresenter.shared.show()
-                }
-            }
-        }
     }
 
     func pinCurrentImage() {

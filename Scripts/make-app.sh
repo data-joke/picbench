@@ -72,8 +72,32 @@ else
     echo "==> （无图标文件，跳过）"
 fi
 
-echo "==> Ad-hoc 签名（无开发者证书；对外分发需 Developer ID 签名 + 公证，见 Scripts/notarize.sh）"
-codesign --force --sign - "$APP"
+# 签名：优先用自签证书（身份稳定：屏幕录制等权限在更新版本后仍然有效），不可用时回退 ad-hoc。
+# 无 Developer ID 时 Gatekeeper 仍会要求「仍要打开」；对外分发做签名 + 公证见 Scripts/notarize.sh。
+#   本机：默认使用 ~/Library/Keychains/PicBenchSigning.keychain-db（密码存于登录钥匙串的通用密码项）
+#   CI：PB_SIGNING_KEYCHAIN / PB_SIGNING_KEYCHAIN_PASSWORD / PB_SIGNING_IDENTITY 由 workflow 注入
+SIGN_KEYCHAIN="${PB_SIGNING_KEYCHAIN:-}"
+SIGN_IDENTITY="${PB_SIGNING_IDENTITY:-}"
+SIGN_PASSWORD="${PB_SIGNING_KEYCHAIN_PASSWORD:-}"
+DEFAULT_KEYCHAIN="$HOME/Library/Keychains/PicBenchSigning.keychain-db"
+if [ -z "$SIGN_IDENTITY" ] && [ -z "${CI:-}" ] && [ -f "$DEFAULT_KEYCHAIN" ]; then
+    SIGN_KEYCHAIN="$DEFAULT_KEYCHAIN"
+    SIGN_IDENTITY="PicBench Self-Signed Signing"
+    SIGN_PASSWORD="$(security find-generic-password -s picbench-signing-keychain -w 2>/dev/null || true)"
+fi
+SIGNED="ad-hoc"
+if [ -n "$SIGN_IDENTITY" ] && [ -f "$SIGN_KEYCHAIN" ] && [ -n "$SIGN_PASSWORD" ]; then
+    security unlock-keychain -p "$SIGN_PASSWORD" "$SIGN_KEYCHAIN" 2>/dev/null || true
+    if security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null | grep -q "\"$SIGN_IDENTITY\""; then
+        codesign --force --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$APP"
+        SIGNED="$SIGN_IDENTITY"
+    fi
+fi
+if [ "$SIGNED" = "ad-hoc" ]; then
+    codesign --force --sign - "$APP"
+fi
+echo "==> 签名: $SIGNED"
+codesign --verify --deep --strict "$APP"
 
 # 注册 LaunchServices：双击图片可用『打开方式』选择本应用（CI 上跳过）
 if [ -z "${CI:-}" ]; then

@@ -578,12 +578,14 @@ func runIOBehaviorTests() {
         snapshot.preset = .browserStyle
         snapshot.inertiaPanning = false
         snapshot.sortKey = .date
+        snapshot.screenRecordingPromptDismissed = true
         snapshot.save(defaults: defaults)
 
         let reloaded = SettingsSnapshot.load(defaults: defaults)
         try t.ok(reloaded.preset == .browserStyle, "预设")
         try t.ok(!reloaded.inertiaPanning, "惯性")
         try t.ok(reloaded.sortKey == .date, "排序")
+        try t.ok(reloaded.screenRecordingPromptDismissed, "权限引导「暂不」标记")
         try t.ok(!reloaded.wheelZooms, "browserStyle 滚轮不直接缩放")
 
         // 模拟旧版本数据（无 annotationPresets 字段）→ 解码应保住其余设置而非整体重置

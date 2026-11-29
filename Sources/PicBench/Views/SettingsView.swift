@@ -22,6 +22,9 @@ struct SettingsView: View {
 
                 Toggle(L10n.t("平移惯性（松手滑动）"), isOn: binding(\.inertiaPanning))
                 Toggle(L10n.t("重启后恢复贴图"), isOn: binding(\.restorePinsOnLaunch))
+                Toggle(L10n.t("开机自动启动"), isOn: Binding(
+                    get: { model.launchAtLogin },
+                    set: { model.setLaunchAtLogin($0) }))
                 Picker(L10n.t("双击行为"), selection: binding(\.doubleClick)) {
                     ForEach(DoubleClickAction.allCases, id: \.rawValue) { a in
                         Text(L10n.t(a.displayName)).tag(a)
@@ -84,6 +87,18 @@ struct SettingsView: View {
             .padding()
 
             Form {
+                HStack {
+                    Label(model.screenRecordingAuthorized
+                          ? L10n.t("屏幕录制权限：已授权") : L10n.t("屏幕录制权限：未授权"),
+                          systemImage: model.screenRecordingAuthorized ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(model.screenRecordingAuthorized ? Color.secondary : Color.orange)
+                    Spacer()
+                    Button(L10n.t("打开系统设置")) { ScreenRecordingPermissionController.shared.openSystemSettings() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    // 从系统设置切回来时刷新状态
+                    model.screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
+                }
                 Toggle(L10n.t("截图后显示快速访问浮层"), isOn: binding(\.showQuickAccess))
                 Picker(L10n.t("快速访问停留"), selection: binding(\.quickAccessDuration)) {
                     Text(L10n.t("2 秒")).tag(2.0)
