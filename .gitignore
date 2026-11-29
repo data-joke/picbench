@@ -1,0 +1,25 @@
+# macOS / 编辑器
+.DS_Store
+*.swp
+.vscode/
+.idea/
+.claude/
+
+# 构建产物
+.build/
+*.xcodeproj/
+DerivedData/
+*.dSYM/
+dist/
+*.app
+*.zip
+*.dmg
+
+# 本地测试输出与内部文档（不随仓库发布）
+tmp-assets/
+docs/
+
+# 密钥 / 环境变量
+.env
+*.p12
+*.mobileprovision
