@@ -54,10 +54,11 @@ struct ViewportView: NSViewRepresentable {
             view.doubleClickAction = model.snapshot.doubleClick
             view.isCropMode = model.isCropMode
             view.isAnnotateMode = model.isAnnotateMode
+            view.isOCRSelectionMode = model.isOCRSelectionMode
             // 裁剪接管时退出长图模式（长图下滚轮被禁，裁剪框够不到）
             if model.isCropMode { view.exitFitWidthIfActive() }
-            // 有标注时禁用视口动画（与标注画布保持同步）
-            view.animationsEnabled = model.annotations.isEmpty && !reduceMotion
+            // 有标注或划选 OCR 时禁用视口动画（与覆盖层保持同步，避免高亮滞后）
+            view.animationsEnabled = model.annotations.isEmpty && !model.isOCRSelectionMode && !reduceMotion
             // 适应计算扣除底部 UI 实测高度（A7）；无文档时无需扣除
             view.fitBottomInset = model.document != nil ? model.bottomChromeHeight : 0
 

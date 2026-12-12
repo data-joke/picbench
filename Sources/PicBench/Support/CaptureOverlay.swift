@@ -10,8 +10,8 @@ private final class CaptureOverlayWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
-/// 入口用途：普通截图 / GIF 录制（不标注，「完成」= 开始录制）
-enum CapturePurpose { case capture, gif }
+/// 入口用途：普通截图 / GIF 录制（不标注，「完成」= 开始录制） / 快速截屏识字（松手直出）
+enum CapturePurpose { case capture, gif, ocr }
 
 /// 截图会话结果
 enum CaptureOverlayResult {
@@ -21,6 +21,8 @@ enum CaptureOverlayResult {
     case editAnnotated(CGImage, region: CGRect, annotations: [Annotation])
     case save(CGImage)
     case ocr(CGImage)
+    /// 全局快速截屏识字：松手直接抓图，不打开主窗口，后台识别并自动复制
+    case quickOCR(CGImage)
     case gif(CGRect)                       // GIF 录制（携带选区，不抓静态图）
     case scroll(CGRect)                    // 滚动长截图（携带选区）
     case cancelled
@@ -33,7 +35,7 @@ final class CaptureOverlayController: NSObject {
 
     private var windows: [NSWindow] = []
     private var completion: ((CaptureOverlayResult) -> Void)?
-    private(set) var defaultAction: CaptureAction = .pin
+    private(set) var defaultAction: CaptureAction = .copy
     private(set) var purpose: CapturePurpose = .capture
     /// 全局选区（AppKit 坐标）；nil = 尚未开始
     var globalSelection: CGRect?
@@ -252,9 +254,22 @@ final class CaptureOverlayController: NSObject {
         }
     }
 
-    /// 默认动作（⏎ / 双击 / 工具条「完成」）；GIF 入口即开始录制
+    /// 默认动作（⏎ / 双击 / 工具条「完成」）；GIF 入口即开始录制，OCR 入口即直出识别
     func performPrimary() {
-        if purpose == .gif { confirmGif() } else { confirm(action: defaultAction) }
+        switch purpose {
+        case .gif: confirmGif()
+        case .ocr: confirmQuickOCR()
+        case .capture: confirm(action: defaultAction)
+        }
+    }
+
+    /// 全局截屏识字：松手直接抓干净图并交付 `.quickOCR`
+    func confirmQuickOCR() {
+        guard let sel = globalSelection, let (region, screenFrame) = clampedSelection(sel) else {
+            cancel()
+            return
+        }
+        deliver(.quickOCR, region: region, screenFrame: screenFrame)
     }
 
     /// GIF：不抓图，直接投递选区开始录制
@@ -277,8 +292,8 @@ final class CaptureOverlayController: NSObject {
         fire(.scroll(region))
     }
 
-    /// 出图目标：贴图/编辑/复制走默认动作枚举；保存、OCR 是独立结果
-    private enum Deliverable: Equatable { case action(CaptureAction), save, ocr }
+    /// 出图目标：贴图/编辑/复制走默认动作枚举；保存、OCR、快速截屏 OCR 是独立结果
+    private enum Deliverable: Equatable { case action(CaptureAction), save, ocr, quickOCR }
 
     /// 有定格帧时直接由定格帧出图（所见即所得），不再二次抓图；
     /// OCR 用未合成的干净图，「编辑」保留矢量标注给主窗口，其余目标有标注则合成。
@@ -302,7 +317,7 @@ final class CaptureOverlayController: NSObject {
         }
         // OCR / 编辑要未合成的原图；其余把标注合成进去
         let keepsVectors = target == .action(.edit)
-        let needsFlatten = !model.annotations.isEmpty && target != .ocr && !keepsVectors
+        let needsFlatten = !model.annotations.isEmpty && target != .ocr && target != .quickOCR && !keepsVectors
         if let image = model.composedImage(forSelection: localSelection ?? .zero,
                                            screenSize: screenSize,
                                            includeAnnotations: needsFlatten) {
@@ -335,6 +350,8 @@ final class CaptureOverlayController: NSObject {
             return .save(image)
         case .ocr:
             return .ocr(image)
+        case .quickOCR:
+            return .quickOCR(image)
         case .action(.edit) where !annotations.isEmpty:
             return .editAnnotated(image, region: region, annotations: annotations)
         case .action(let action):
@@ -454,6 +471,8 @@ final class CaptureOverlayController: NSObject {
     /// 遮罩激活时，菜单快捷键只作用于遮罩（见 AnnotationCommandRouter）
     func handleMenu(_ command: MenuCommand) -> Bool {
         guard isActive else { return false }
+        // 快速截屏识字模式不响应 ⌘C/⌘S 等截图动作，避免拖拽中误触发
+        if purpose == .ocr { return true }
         let canvas = activeView?.canvas
         switch command {
         case .undo:
@@ -709,6 +728,11 @@ final class SelectionView: NSView {
             drawMagnifier(at: lastMousePoint, snapshot: snapshot, in: ctx)
         }
 
+        // 快速截屏识字模式提示胶囊（未松手前在活动屏顶部显示）
+        if controller.purpose == .ocr, isActiveView, phase != .selected {
+            drawQuickOCRHint(in: ctx)
+        }
+
         let sel = displaySelection
         guard sel.width > 0, sel.height > 0 else { return }
 
@@ -848,6 +872,27 @@ final class SelectionView: NSView {
         ctx.addPath(CGPath(roundedRect: box, cornerWidth: 5, cornerHeight: 5, transform: nil))
         ctx.fillPath()
         (text as NSString).draw(at: CGPoint(x: box.minX + pad, y: box.minY + 2),
+                                 withAttributes: attrs)
+    }
+
+    /// 快速截屏识字顶部轻提示（y-up 坐标：贴近屏幕顶部）
+    private func drawQuickOCRHint(in ctx: CGContext) {
+        let text = L10n.t("框选区域识别文字 · 单击窗口吸附 · Esc 取消")
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: NSColor.white,
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let padX: CGFloat = 14, padY: CGFloat = 7
+        let w = size.width + padX * 2
+        let h = size.height + padY * 2
+        let rect = CGRect(x: (bounds.width - w) / 2,
+                          y: bounds.height - h - 46,
+                          width: w, height: h)
+        ctx.setFillColor(CGColor(gray: 0.08, alpha: 0.85))
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        ctx.fillPath()
+        (text as NSString).draw(at: CGPoint(x: rect.minX + padX, y: rect.minY + padY),
                                  withAttributes: attrs)
     }
 
@@ -1011,6 +1056,7 @@ final class SelectionView: NSView {
             selection = snapped
             finishSelectionChange()
             if controller.autoScroll { controller.confirmScroll(); return }
+            if controller.purpose == .ocr { controller.confirmQuickOCR(); return }
             showToolbar()
             needsDisplay = true
             controller.selectionDidChange()
@@ -1032,6 +1078,7 @@ final class SelectionView: NSView {
         selection = normalized
         finishSelectionChange()
         if controller.autoScroll { controller.confirmScroll(); return }
+        if controller.purpose == .ocr { controller.confirmQuickOCR(); return }
         showToolbar()
         needsDisplay = true
     }
@@ -1196,10 +1243,11 @@ final class SelectionView: NSView {
         if toolbar == nil {
             let isGIF = controller.purpose == .gif
             let bar = CaptureToolbar(showsTools: controller.purpose == .capture,
-                                     finishTitle: isGIF ? L10n.t("开始录制") : L10n.t("完成"),
+                                     finishTitle: isGIF ? L10n.t("开始录制") : L10n.t("确定"),
+                                     finishSymbol: isGIF ? nil : "checkmark",
                                      finishTip: isGIF
                                         ? L10n.t("开始录制所选区域为 GIF")
-                                        : L10n.t("完成：%@（⏎）", L10n.t(controller.defaultAction.rawValue)))
+                                        : L10n.t("确定：复制到剪贴板（⏎）"))
             bar.onAction = { [weak self] action in self?.handleToolbar(action) }
             addSubview(bar)
             toolbar = bar
@@ -1255,8 +1303,6 @@ final class SelectionView: NSView {
             editModel?.redoAnnotation()
         case .pin:
             controller.confirm(action: .pin)
-        case .copy:
-            controller.confirm(action: .copy)
         case .save:
             controller.confirmSpecial(kind: .save)
         case .ocr:

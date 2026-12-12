@@ -53,6 +53,8 @@ public struct ShortcutSpec: Codable, Equatable, Sendable {
     public static let defaultScroll = ShortcutSpec(keyCode: 37, modifiers: [.control, .command], keyLabel: "L")
     /// ⌃⌘P（贴图剪贴板）
     public static let defaultPinClipboard = ShortcutSpec(keyCode: 35, modifiers: [.control, .command], keyLabel: "P")
+    /// ⌃⌘T（截屏识别文字）
+    public static let defaultQuickOCR = ShortcutSpec(keyCode: 17, modifiers: [.control, .command], keyLabel: "T")
 
     // MARK: 容错解码（新增字段/类型异常时逐字段回退，不整包失败）
 
@@ -126,7 +128,8 @@ public enum ShortcutValidation: Equatable {
         guard spec.hasRequiredModifier else { return .missingModifier }
         if spec.isReservedSystemShortcut { return .reservedSystem }
         let fixed = [ShortcutSpec.defaultGIF, ShortcutSpec.defaultDelayedCapture,
-                     ShortcutSpec.defaultScroll, ShortcutSpec.defaultPinClipboard]
+                     ShortcutSpec.defaultScroll, ShortcutSpec.defaultPinClipboard,
+                     ShortcutSpec.defaultQuickOCR]
         if fixed.contains(where: { $0.conflicts(with: spec) }) { return .duplicateFixed }
         return .ok
     }

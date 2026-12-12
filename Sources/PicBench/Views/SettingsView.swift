@@ -76,11 +76,6 @@ struct SettingsView: View {
                 Text(L10n.t("核心界面立即切换；系统菜单重启后生效"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Picker(L10n.t("截图默认动作（双击选区 / ⏎ / 完成）"), selection: binding(\.captureDefaultAction)) {
-                    ForEach(CaptureAction.allCases, id: \.rawValue) { a in
-                        Text(L10n.t(a.rawValue)).tag(a)
-                    }
-                }
             }
             .formStyle(.grouped)
             .tabItem { Label(L10n.t("外观"), systemImage: "paintbrush") }
@@ -98,13 +93,6 @@ struct SettingsView: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     // 从系统设置切回来时刷新状态
                     model.screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
-                }
-                Toggle(L10n.t("截图后显示快速访问浮层"), isOn: binding(\.showQuickAccess))
-                Picker(L10n.t("快速访问停留"), selection: binding(\.quickAccessDuration)) {
-                    Text(L10n.t("2 秒")).tag(2.0)
-                    Text(L10n.t("4 秒")).tag(4.0)
-                    Text(L10n.t("6 秒")).tag(6.0)
-                    Text(L10n.t("10 秒")).tag(10.0)
                 }
                 Picker(L10n.t("延时截图"), selection: binding(\.captureDelay)) {
                     Text(L10n.t("不延时")).tag(0)
@@ -132,9 +120,6 @@ struct SettingsView: View {
                     }
                 }
                 Toggle(L10n.t("OCR 识别后自动复制"), isOn: binding(\.ocrAutoCopy))
-                Text(L10n.t("快速访问只保留当前一次截图结果，不写入历史。"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
             .tabItem { Label(L10n.t("截图"), systemImage: "camera.viewfinder") }
@@ -212,7 +197,7 @@ struct SettingsView: View {
         case .reservedSystem:
             return reportShortcutError(L10n.t("该组合是系统保留快捷键，请换一个"))
         case .duplicateFixed:
-            return reportShortcutError(L10n.t("该组合已被 GIF / 长截图 / 延时截图 / 贴图剪贴板使用"))
+            return reportShortcutError(L10n.t("该组合已被 截屏识别文字 / GIF / 长截图 / 延时截图 / 贴图剪贴板使用"))
         }
 
         let status = GlobalHotKeys.shared.endRecording(capture: spec)

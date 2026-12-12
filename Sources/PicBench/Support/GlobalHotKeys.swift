@@ -53,6 +53,7 @@ final class GlobalHotKeys {
         case delayedCapture = 3
         case scroll = 4
         case pinClipboard = 5
+        case quickOCR = 6
 
         var name: String {
             switch self {
@@ -61,6 +62,7 @@ final class GlobalHotKeys {
             case .delayedCapture: return "delayedCapture"
             case .scroll: return "scroll"
             case .pinClipboard: return "pinClipboard"
+            case .quickOCR: return "quickOCR"
             }
         }
     }
@@ -78,6 +80,7 @@ final class GlobalHotKeys {
     /// 设置页展示用：固定快捷键 + 当前状态
     var fixedStatuses: [(name: String, spec: ShortcutSpec, status: HotKeyStatus)] {
         [
+            (L10n.t("截屏识别文字"), .defaultQuickOCR, actionStatuses["quickOCR"] ?? .suspended),
             (L10n.t("GIF 录制"), .defaultGIF, actionStatuses["gif"] ?? .suspended),
             (L10n.t("滚动长截图"), .defaultScroll, actionStatuses["scroll"] ?? .suspended),
             (L10n.t("延时截图"), .defaultDelayedCapture, actionStatuses["delayedCapture"] ?? .suspended),
@@ -199,6 +202,7 @@ final class GlobalHotKeys {
         _ = registerOnceFixed(.delayedCapture, spec: .defaultDelayedCapture)
         _ = registerOnceFixed(.scroll, spec: .defaultScroll)
         _ = registerOnceFixed(.pinClipboard, spec: .defaultPinClipboard)
+        _ = registerOnceFixed(.quickOCR, spec: .defaultQuickOCR)
     }
 
     @discardableResult
@@ -244,6 +248,11 @@ final class GlobalHotKeys {
     private func handle(id: UInt32) {
         guard let action = ActionID(rawValue: id) else { return }
         hotKeyLogger.notice("[PW-HotKey] fired \(action.name, privacy: .public)")
+        // 快速截屏识字需先记录真实原前台应用，由 CaptureOverlayController.begin 负责激活遮罩
+        if action == .quickOCR {
+            AppModel.shared.captureScreenOCR()
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         switch action {
         case .capture:
@@ -256,6 +265,8 @@ final class GlobalHotKeys {
             AppModel.shared.captureScrollArea()
         case .pinClipboard:
             AppModel.shared.pinClipboard()
+        case .quickOCR:
+            break
         }
     }
 

@@ -121,8 +121,8 @@ public struct SettingsSnapshot: Codable, Equatable {
     public var onboardingDone: Bool = false
     /// 用户保存的标注样式模板
     public var annotationPresets: [String: AnnotationStyle] = [:]
-    /// 截图完成后双击选区执行的默认动作
-    public var captureDefaultAction: CaptureAction = .pin
+    /// 截图完成后双击选区 / 确定执行的默认动作（默认复制到剪贴板；保留字段兼容旧配置）
+    public var captureDefaultAction: CaptureAction = .copy
     /// 屏幕截图全局快捷键（默认 ⌃⌘S；可在设置中录制修改）
     public var captureShortcut: ShortcutSpec = .defaultCapture
     /// 上次导出目录（新窗口导出时预填）
@@ -141,8 +141,8 @@ public struct SettingsSnapshot: Codable, Equatable {
     public var lastFolderPath: String? = nil
     /// 界面语言（核心界面即时切换；系统菜单重启后生效）
     public var appLanguage: AppLanguage = .system
-    /// 截图/长截图/GIF 完成后显示 Quick Access 浮层
-    public var showQuickAccess: Bool = true
+    /// 旧版 Quick Access 浮层配置（已下线，保留字段做旧配置容错解码）
+    public var showQuickAccess: Bool = false
     /// Quick Access 自动消失秒数
     public var quickAccessDuration: Double = 4
     /// 延时截图秒数（菜单统一入口）
@@ -192,7 +192,7 @@ public struct SettingsSnapshot: Codable, Equatable {
         slideshowInterval = (try? c.decodeIfPresent(SlideshowInterval.self, forKey: .slideshowInterval)) ?? .three
         onboardingDone = (try? c.decodeIfPresent(Bool.self, forKey: .onboardingDone)) ?? false
         annotationPresets = (try? c.decodeIfPresent([String: AnnotationStyle].self, forKey: .annotationPresets)) ?? [:]
-        captureDefaultAction = (try? c.decodeIfPresent(CaptureAction.self, forKey: .captureDefaultAction)) ?? .pin
+        captureDefaultAction = (try? c.decodeIfPresent(CaptureAction.self, forKey: .captureDefaultAction)) ?? .copy
         captureShortcut = (try? c.decodeIfPresent(ShortcutSpec.self, forKey: .captureShortcut)) ?? .defaultCapture
         lastExportDirectory = (try? c.decodeIfPresent(String.self, forKey: .lastExportDirectory)) ?? nil
         lastExportFormat = (try? c.decodeIfPresent(ExportFormat.self, forKey: .lastExportFormat)) ?? nil
@@ -202,7 +202,7 @@ public struct SettingsSnapshot: Codable, Equatable {
         recentPaths = (try? c.decodeIfPresent([String].self, forKey: .recentPaths)) ?? []
         lastFolderPath = (try? c.decodeIfPresent(String.self, forKey: .lastFolderPath)) ?? nil
         appLanguage = (try? c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage)) ?? .system
-        showQuickAccess = (try? c.decodeIfPresent(Bool.self, forKey: .showQuickAccess)) ?? true
+        showQuickAccess = (try? c.decodeIfPresent(Bool.self, forKey: .showQuickAccess)) ?? false
         quickAccessDuration = (try? c.decodeIfPresent(Double.self, forKey: .quickAccessDuration)) ?? 4
         captureDelay = (try? c.decodeIfPresent(Int.self, forKey: .captureDelay)) ?? 3
         showCursorInCaptures = (try? c.decodeIfPresent(Bool.self, forKey: .showCursorInCaptures)) ?? false

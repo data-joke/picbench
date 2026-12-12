@@ -39,9 +39,11 @@ enum ShortcutsHelp {
             Space — does not page in annotate mode
 
             [Capture & Output]
-            ⇧⌘T — OCR (auto/Chinese/English)
-            \(captureShortcut) — screenshot (select → annotate in place → quick access)
-            In the overlay: toolbar / 1-9 0 C E — pick a tool; ⏎ / double-click — done (default action)
+            ⇧⌘T — Live Text OCR mode (drag text on image, release to auto-copy; double/triple click word/line; ⌘A all; Esc exit)
+            ⌥⌘T — Full-text OCR sheet (auto/Chinese/English)
+            ⌃⌘T — Quick screen OCR (drag region on screen, release to auto-copy without opening main window)
+            \(captureShortcut) — screenshot (select → annotate in place → ✓ Confirm to copy)
+            In the overlay: toolbar / 1-9 0 C E — pick a tool; ⏎ / double-click — confirm & copy to clipboard
             ⌘C / ⌘S — copy / save the screenshot; ⌘Z / ⇧⌘Z — undo / redo; Esc — cancel
             Drag border / handles — move / resize the selection (annotations stay anchored)
             File menu — full screen / repeat last region / delayed capture
@@ -81,9 +83,11 @@ enum ShortcutsHelp {
             空格 —— 标注模式下不翻页（防误触清空标注）
 
             【采集与输出】
-            ⇧⌘T —— OCR 识别文字（自动/中文/英文）
-            \(captureShortcut) —— 屏幕截图（框选 → 遮罩内直接标注 → Quick Access）
-            遮罩内：工具条 / 数字键 1-9 0 C E —— 选标注工具；⏎ / 双击 —— 完成（默认动作）
+            ⇧⌘T —— 划选图片文字 OCR（左键划选松手自动复制；双击选词 / 三击选行 / ⌘A 全选 / Esc 退出）
+            ⌥⌘T —— 全文 OCR 面板（自动/中文/英文）
+            ⌃⌘T —— 截屏识别文字（全局框选松手即自动复制，不打开主窗口）
+            \(captureShortcut) —— 屏幕截图（框选 → 遮罩内直接标注 → ✓ 确定复制到剪贴板）
+            遮罩内：工具条 / 数字键 1-9 0 C E —— 选标注工具；⏎ / 双击 —— 确定并复制到剪贴板
             ⌘C / ⌘S —— 复制 / 保存截图；⌘Z / ⇧⌘Z —— 撤销 / 重做；Esc —— 取消整次截图
             拖边线 / 句柄 —— 移动 / 缩放选区（标注锚定不动）
             文件菜单 —— 全屏截图 / 重复上次截图 / 延时截图

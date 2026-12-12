@@ -8,7 +8,7 @@ enum CaptureToolbarAction {
     /// nil = 选择工具（只移动/缩放选区，不绘制）
     case tool(AnnotationKind?)
     case undo, redo
-    case pin, copy, save, ocr
+    case pin, save, ocr
     case gif, scroll, editInMainWindow
     case cancel, finish
     case color(AnnotationColor)
@@ -58,12 +58,13 @@ final class CaptureToolbar: NSView {
 
     /// - Parameters:
     ///   - showsTools: 是否显示标注工具行（GIF 录制入口不标注，只保留动作）
-    ///   - finishTitle: 「完成」按钮文案（GIF 入口为「开始录制」）
-    ///   - finishTip: 「完成」按钮的悬停提示（说明它执行的动作）
-    init(showsTools: Bool, finishTitle: String, finishTip: String) {
+    ///   - finishTitle: 右侧主按钮文案（截图为「确定」，GIF 入口为「开始录制」）
+    ///   - finishSymbol: 右侧主按钮左侧 SF Symbol（截图为 `"checkmark"`）
+    ///   - finishTip: 右侧主按钮的悬停提示（说明它执行的动作）
+    init(showsTools: Bool, finishTitle: String, finishSymbol: String? = nil, finishTip: String) {
         self.showsTools = showsTools
         super.init(frame: .zero)
-        build(finishTitle: finishTitle, finishTip: finishTip)
+        build(finishTitle: finishTitle, finishSymbol: finishSymbol, finishTip: finishTip)
         setAccessibilityElement(false)
         setAccessibilityRole(.group)
     }
@@ -105,7 +106,7 @@ final class CaptureToolbar: NSView {
 
     // MARK: 构建
 
-    private func build(finishTitle: String, finishTip: String) {
+    private func build(finishTitle: String, finishSymbol: String?, finishTip: String) {
         var items: [NSView] = []
         if showsTools {
             let pointer = FlatIconButton(symbol: "cursorarrow")
@@ -136,7 +137,6 @@ final class CaptureToolbar: NSView {
             items += [undoButton!, redoButton!, ToolbarSeparator()]
         }
         items.append(actionButton("pin.fill", L10n.t("贴图：把截图固定在屏幕上"), #selector(pinTapped)))
-        items.append(actionButton("doc.on.doc", L10n.t("复制：复制到剪贴板"), #selector(copyTapped)))
         items.append(actionButton("square.and.arrow.down", L10n.t("保存：另存为图片文件"), #selector(saveTapped)))
         items.append(actionButton("text.viewfinder", L10n.t("识别文字（OCR）…"), #selector(ocrTapped)))
         items.append(ToolbarSeparator())
@@ -153,7 +153,7 @@ final class CaptureToolbar: NSView {
         cancel.target = self
         cancel.action = #selector(cancelTapped)
         items.append(cancel)
-        let finish = ProminentButton(title: finishTitle)
+        let finish = ProminentButton(title: finishTitle, symbol: finishSymbol)
         installTip(finish) { finishTip }
         finish.target = self
         finish.action = #selector(finishTapped)
@@ -329,7 +329,6 @@ final class CaptureToolbar: NSView {
     @objc private func undoTapped() { onAction?(.undo) }
     @objc private func redoTapped() { onAction?(.redo) }
     @objc private func pinTapped() { onAction?(.pin) }
-    @objc private func copyTapped() { onAction?(.copy) }
     @objc private func saveTapped() { onAction?(.save) }
     @objc private func ocrTapped() { onAction?(.ocr) }
     @objc private func cancelTapped() { onAction?(.cancel) }

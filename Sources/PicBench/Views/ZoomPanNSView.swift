@@ -49,6 +49,14 @@ final class ZoomPanNSView: NSView {
     }
     /// 标注模式：左键交给标注画布绘制，视口保留滚轮缩放/中键平移
     var isAnnotateMode = false
+    /// 划选文字 OCR 模式：左键交给划选覆盖层，视口保留滚轮缩放/中键平移；同时让出光标区避免与 I-beam 闪烁冲突
+    var isOCRSelectionMode = false {
+        didSet {
+            if oldValue != isOCRSelectionMode {
+                window?.invalidateCursorRects(for: self)
+            }
+        }
+    }
     /// 「适应窗口」计算时底部需扣除的 UI 高度（信息条/缩略图条遮挡区）。
     /// 高度变化（缩略图条出现 / 隐藏）后要重新布局：仍在「适应窗口」状态时自动重新适应，
     /// 否则晚出现的缩略图条会盖住图片底部。
@@ -155,9 +163,11 @@ final class ZoomPanNSView: NSView {
         focusObservers = [keyObs, activeObs]
     }
 
-    /// 标注画布或文本输入框持有焦点时不抢（Delete/Esc/文字输入需作用于它们）
+    /// 标注画布、划选文字覆盖层或文本输入框持有焦点时不抢（Delete/Esc/⌘C/文字输入需作用于它们）
     private func focusHeldBySibling(_ window: NSWindow) -> Bool {
-        window.firstResponder is AnnotationCanvasNSView || window.firstResponder is NSTextView
+        window.firstResponder is AnnotationCanvasNSView
+            || window.firstResponder is OCRSelectionNSView
+            || window.firstResponder is NSTextView
     }
 
     deinit {
@@ -517,7 +527,7 @@ final class ZoomPanNSView: NSView {
             delegate?.viewportPickColor(at: p)
             return
         }
-        guard !isCropMode, !isAnnotateMode, imageSize != .zero else { return }
+        guard !isCropMode, !isAnnotateMode, !isOCRSelectionMode, imageSize != .zero else { return }
         if event.clickCount == 2 {
             let p = convert(event.locationInWindow, from: nil)
             handleDoubleClick(at: p)
@@ -555,7 +565,9 @@ final class ZoomPanNSView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard isDragging else { return }
         isDragging = false
-        NSCursor.openHand.set()
+        if !isOCRSelectionMode && !isAnnotateMode {
+            NSCursor.openHand.set()
+        }
         // 计算松手速度（近 90ms 样本）
         let now = CACurrentMediaTime()
         let recent = velocitySamples.filter { now - $0.t < 0.09 }
@@ -694,7 +706,9 @@ final class ZoomPanNSView: NSView {
     // MARK: 光标与悬停
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
+        if !isOCRSelectionMode {
+            addCursorRect(bounds, cursor: .openHand)
+        }
     }
 
     private var hoverTrackingArea: NSTrackingArea?

@@ -8,6 +8,8 @@ enum AnnotationCommandRouter {
 
     static func copy() -> Bool {
         if overlay(.copy) { return true }
+        // 划选文字 OCR 优先于标注画布（否则 AnnotationCanvasNSView.copyForMenu 会抢先复制图像）
+        if let ocr = activeOCRView(), ocr.copyForMenu() { return true }
         guard let canvas = activeCanvas() else { return false }
         return canvas.copyForMenu()
     }
@@ -22,6 +24,7 @@ enum AnnotationCommandRouter {
 
     static func selectAll() -> Bool {
         if overlay(.selectAll) { return true }
+        if let ocr = activeOCRView(), ocr.selectAllForMenu() { return true }
         guard let canvas = activeCanvas() else { return false }
         if canvas.selectAllAnnotationsForMenu() { return true }
         return NSApp.keyWindow is PinPanel
@@ -58,6 +61,21 @@ enum AnnotationCommandRouter {
         guard CaptureOverlayController.shared.isActive else { return false }
         if NSApp.keyWindow?.firstResponder is NSTextView { return false }
         return CaptureOverlayController.shared.handleMenu(command)
+    }
+
+    private static func activeOCRView() -> OCRSelectionNSView? {
+        guard let window = NSApp.keyWindow else { return nil }
+        if window.firstResponder is NSTextView { return nil }
+        return findOCRView(in: window.contentView)
+    }
+
+    private static func findOCRView(in view: NSView?) -> OCRSelectionNSView? {
+        guard let view else { return nil }
+        if let ocr = view as? OCRSelectionNSView { return ocr }
+        for sub in view.subviews {
+            if let found = findOCRView(in: sub) { return found }
+        }
+        return nil
     }
 
     private static func activeCanvas() -> AnnotationCanvasNSView? {

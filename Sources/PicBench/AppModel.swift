@@ -78,6 +78,10 @@ final class AppModel: NSObject, ObservableObject {
             if snapshot.showThumbnails != oldValue.showThumbnails {
                 showThumbnails = snapshot.showThumbnails
             }
+            // 划选 OCR 模式中切换语言：立即重新识别
+            if snapshot.ocrLanguage != oldValue.ocrLanguage, isOCRSelectionMode {
+                refreshOCRDocumentForSelectionMode()
+            }
         }
     }
 
@@ -105,6 +109,19 @@ final class AppModel: NSObject, ObservableObject {
     @Published var showCompareSheet = false
     @Published var ocrText: String = ""
     @Published private(set) var isRunningOCR = false
+    /// 划选图片文字模式（Live Text 风格：左键划选，松手自动复制）
+    @Published var isOCRSelectionMode = false
+    @Published private(set) var ocrDocument: OCRDocument?
+    @Published private(set) var isRecognizingOCRSelection = false
+    @Published var ocrSelection: OCRTextSelection?
+    /// 划选覆盖层（焦点协调与菜单命令路由用）
+    weak var ocrSelectionView: OCRSelectionNSView?
+    /// OCR 布局缓存（同一张图 + 同语言 + 同标注下重复进入划选模式零延迟）
+    private var ocrCache: (generation: Int, language: OCRLanguage, annotations: [Annotation], document: OCRDocument)?
+    private var ocrSelectionTask: Task<Void, Never>?
+    private var ocrSelectionToken = 0
+    private var quickOCRTask: Task<Void, Never>?
+    private var quickOCRToken = 0
 
     // 编辑历史
     @Published private(set) var canUndo = false
@@ -458,6 +475,9 @@ final class AppModel: NSObject, ObservableObject {
             showToast(L10n.t("已恢复上次标注（%d 个）", restored.count))
         }
         if isCropMode { isCropMode = false }
+        if isOCRSelectionMode { exitOCRSelectionMode() }
+        ocrCache = nil
+        ocrDocument = nil
         #if DEBUG
         if Self.demoAnnotateNext {
             Self.demoAnnotateNext = false
@@ -509,6 +529,9 @@ final class AppModel: NSObject, ObservableObject {
         currentDocumentKey = nil
         isAnnotateMode = false
         isCropMode = false
+        if isOCRSelectionMode { exitOCRSelectionMode() }
+        ocrCache = nil
+        ocrDocument = nil
         displayGeneration += 1
     }
 
@@ -576,6 +599,7 @@ final class AppModel: NSObject, ObservableObject {
         // 增量合成：新操作直接作用于当前图（此前每次全量重放，20 步编辑后每步 ~0.9s 卡顿）
         composedImage = op.apply(to: composedImage!)
         displayGeneration += 1
+        invalidateOCRCacheAndRefreshIfNeeded()
     }
 
     /// 全量重放（撤销/重做后重建当前状态）
@@ -587,6 +611,7 @@ final class AppModel: NSObject, ObservableObject {
         }
         composedImage = img
         displayGeneration += 1
+        invalidateOCRCacheAndRefreshIfNeeded()
     }
 
     private func refreshEditFlags() {
@@ -632,6 +657,7 @@ final class AppModel: NSObject, ObservableObject {
             persistAnnotationStyles()   // 退出时把当前工具样式写盘
         } else {
             isCropMode = false   // 模式互斥
+            if isOCRSelectionMode { exitOCRSelectionMode() }
             if !snapshot.annotationModeTipShown {
                 snapshot.annotationModeTipShown = true
                 showToast(L10n.isEnglish
@@ -687,6 +713,7 @@ final class AppModel: NSObject, ObservableObject {
         guard composedImage != nil else { return }
         isAnnotateMode = false   // 模式互斥
         selectedAnnotationID = nil
+        if isOCRSelectionMode { exitOCRSelectionMode() }
         cropNormalized = CGRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)
         cropAspect = .free
         isCropMode = true
@@ -972,7 +999,9 @@ final class AppModel: NSObject, ObservableObject {
         menu.addItem(item(L10n.t("调整大小…"), action: #selector(resizeAction), enabled: composedImage != nil))
         menu.addItem(.separator())
         menu.addItem(item(L10n.t("在 Finder 中显示"), action: #selector(revealAction), enabled: document?.url != nil))
-        menu.addItem(item(L10n.t("识别文字（OCR）"), action: #selector(ocrAction), enabled: composedImage != nil))
+        menu.addItem(item(isOCRSelectionMode ? L10n.t("退出划选文字") : L10n.t("划选图片文字（OCR）"),
+                          action: #selector(ocrSelectAction), enabled: composedImage != nil))
+        menu.addItem(item(L10n.t("识别全文（面板）…"), action: #selector(ocrAction), enabled: composedImage != nil))
         menu.addItem(item(L10n.t("贴图置顶"), action: #selector(pinAction), enabled: composedImage != nil))
         if currentIsGIF {
             menu.addItem(item(L10n.t("复制 GIF 到剪贴板"), action: #selector(copyGifAction)))
@@ -992,7 +1021,8 @@ final class AppModel: NSObject, ObservableObject {
     @objc private func exportAction() { showExportSheet = true }
     @objc private func resizeAction() { showResizeSheet = true }
     @objc private func revealAction() { revealInFinder() }
-    @objc private func ocrAction() { runOCR() }
+    @objc private func ocrSelectAction() { toggleOCRSelectionMode() }
+    @objc private func ocrAction() { openOCRSheet() }
     @objc private func pinAction() { pinCurrentImage() }
     @objc private func shareAction() { shareCurrentImage() }
     @objc private func deleteAction() { deleteCurrent() }
@@ -1086,7 +1116,7 @@ final class AppModel: NSObject, ObservableObject {
 
     // MARK: - OCR / 截图 / 贴图
 
-    func runOCR() {
+    func runOCR(alwaysShowSheet: Bool = false) {
         guard let image = exportableImage(includeAnnotations: !annotations.isEmpty), !isRunningOCR else { return }
         isRunningOCR = true
         Task { [weak self] in
@@ -1100,6 +1130,9 @@ final class AppModel: NSObject, ObservableObject {
                         pb.clearContents()
                         pb.setString(text, forType: .string)
                         self.showToast(L10n.t("已识别并复制 %d 字", text.count))
+                        if alwaysShowSheet {
+                            self.showOCRSheet = true
+                        }
                     } else {
                         self.showOCRSheet = true
                     }
@@ -1109,6 +1142,206 @@ final class AppModel: NSObject, ObservableObject {
                 await MainActor.run {
                     self.showError(L10n.t("文字识别失败：%@", error.localizedDescription))
                     self.isRunningOCR = false
+                }
+            }
+        }
+    }
+
+    /// 打开全文识别面板：若当前图已有有效 OCR 布局缓存则直接展示，避免重复识别
+    func openOCRSheet() {
+        if let cache = ocrCache,
+           cache.generation == displayGeneration,
+           cache.language == snapshot.ocrLanguage,
+           cache.annotations == annotations {
+            let text = cache.document.fullText
+            ocrText = text.isEmpty ? L10n.t("（未识别到文字）") : text
+            showOCRSheet = true
+            return
+        }
+        runOCR(alwaysShowSheet: true)
+    }
+
+    // MARK: 主窗口划选图片文字（Live Text）
+
+    func toggleOCRSelectionMode() {
+        if isOCRSelectionMode {
+            exitOCRSelectionMode()
+        } else {
+            enterOCRSelectionMode()
+        }
+    }
+
+    func enterOCRSelectionMode() {
+        guard composedImage != nil else { return }
+        if isCropMode { cancelCrop() }
+        if isAnnotateMode { toggleAnnotateMode() }
+        isOCRSelectionMode = true
+        ocrSelection = nil
+        refreshOCRDocumentForSelectionMode()
+    }
+
+    func exitOCRSelectionMode() {
+        ocrSelectionToken &+= 1
+        ocrSelectionTask?.cancel()
+        ocrSelectionTask = nil
+        isOCRSelectionMode = false
+        isRecognizingOCRSelection = false
+        ocrSelection = nil
+        // 归还焦点给视口，保证裸键（←/→/R/W/Esc）立刻恢复
+        if let vp = zoomPanView, let win = vp.window, win.firstResponder is OCRSelectionNSView {
+            win.makeFirstResponder(vp)
+        }
+    }
+
+    private func invalidateOCRCacheAndRefreshIfNeeded() {
+        ocrCache = nil
+        ocrSelection = nil
+        if isOCRSelectionMode {
+            refreshOCRDocumentForSelectionMode()
+        } else {
+            ocrDocument = nil
+        }
+    }
+
+    func refreshOCRDocumentForSelectionMode() {
+        guard isOCRSelectionMode,
+              let image = exportableImage(includeAnnotations: !annotations.isEmpty) else { return }
+        let gen = displayGeneration
+        let lang = snapshot.ocrLanguage
+        let currentAnnotations = annotations
+        if let cache = ocrCache,
+           cache.generation == gen,
+           cache.language == lang,
+           cache.annotations == currentAnnotations {
+            ocrDocument = cache.document
+            isRecognizingOCRSelection = false
+            ocrSelection = nil
+            if cache.document.isEmpty {
+                showToast(L10n.t("未识别到文字"))
+            }
+            return
+        }
+        ocrSelectionToken &+= 1
+        let token = ocrSelectionToken
+        ocrSelectionTask?.cancel()
+        ocrDocument = nil
+        ocrSelection = nil
+        isRecognizingOCRSelection = true
+        ocrSelectionTask = Task { [weak self] in
+            do {
+                let doc = try await OCRService.recognizeDocument(image, language: lang)
+                await MainActor.run {
+                    guard let self,
+                          self.ocrSelectionToken == token,
+                          self.isOCRSelectionMode,
+                          self.displayGeneration == gen else { return }
+                    self.ocrCache = (gen, lang, currentAnnotations, doc)
+                    self.ocrDocument = doc
+                    self.isRecognizingOCRSelection = false
+                    if doc.isEmpty {
+                        self.showToast(L10n.t("未识别到文字"))
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                await MainActor.run {
+                    guard let self, self.ocrSelectionToken == token else { return }
+                    self.isRecognizingOCRSelection = false
+                    self.showError(L10n.t("文字识别失败：%@", error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    /// 将当前划选的文字写入剪贴板并 Toast 提示
+    @discardableResult
+    func copyCurrentOCRSelection() -> Bool {
+        guard let doc = ocrDocument, let sel = ocrSelection, !sel.isEmpty else { return false }
+        let text = OCRSelectionMath.extractText(selection: sel, in: doc)
+        guard !text.isEmpty else { return false }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        showToast(L10n.t("已复制 %d 字", text.count))
+        return true
+    }
+
+    /// 全选当前图识别文字并自动复制
+    @discardableResult
+    func selectAllAndCopyOCRText() -> Bool {
+        guard let doc = ocrDocument, let all = OCRSelectionMath.selectAll(in: doc) else {
+            showToast(L10n.t("未识别到文字"))
+            return false
+        }
+        ocrSelection = all
+        return copyCurrentOCRSelection()
+    }
+
+    // MARK: 全局截屏直接框选 OCR（松手直出，不打开主窗口）
+
+    func captureScreenOCR() {
+        guard !CaptureOverlayController.shared.isActive else { return }
+        guard !isRecordingGif else {
+            showToast(L10n.t("正在录制 GIF，请先停止录制"))
+            return
+        }
+        guard ensureScreenRecordingPermission() else { return }
+        // 遮罩激活前记录原前台应用，选完立即归还焦点，方便直接 ⌘V 粘贴
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let previousApp: NSRunningApplication? = {
+            let app = NSWorkspace.shared.frontmostApplication
+            return (app?.processIdentifier == myPID) ? nil : app
+        }()
+        isCaptureOverlayActive = true
+        CaptureOverlayController.shared.begin(defaultAction: .copy,
+                                              showCursor: false,
+                                              purpose: .ocr) { [weak self] result in
+            guard let self else { return }
+            self.isCaptureOverlayActive = false
+            if let previousApp, !previousApp.isTerminated {
+                previousApp.activate(options: [])
+            }
+            switch result {
+            case .quickOCR(let img):
+                self.performQuickOCR(on: img)
+            case .cancelled:
+                if let error = CaptureOverlayController.shared.lastError {
+                    ToastHUD.shared.show(error, duration: 3.0)
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private func performQuickOCR(on image: CGImage) {
+        quickOCRToken &+= 1
+        let token = quickOCRToken
+        quickOCRTask?.cancel()
+        let language = snapshot.ocrLanguage
+        ToastHUD.shared.show(L10n.t("正在识别文字…"), duration: 10.0)
+        quickOCRTask = Task { [weak self] in
+            do {
+                let raw = try await OCRService.recognizeText(image, language: language)
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                await MainActor.run {
+                    guard let self, self.quickOCRToken == token else { return }
+                    if trimmed.isEmpty {
+                        ToastHUD.shared.show(L10n.t("未识别到文字"))
+                    } else {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(trimmed, forType: .string)
+                        ToastHUD.shared.show(L10n.t("已识别并复制 %d 字", trimmed.count))
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                await MainActor.run {
+                    guard let self, self.quickOCRToken == token else { return }
+                    ToastHUD.shared.show(L10n.t("文字识别失败：%@", error.localizedDescription), duration: 3.0)
                 }
             }
         }
@@ -1141,7 +1374,7 @@ final class AppModel: NSObject, ObservableObject {
         }
         guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
-        CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
+        CaptureOverlayController.shared.begin(defaultAction: .copy,
                                               showCursor: snapshot.showCursorInCaptures,
                                               annotationStyles: snapshot.perToolAnnotationStyles,
                                               onAnnotationStylesChange: { [weak self] styles in
@@ -1171,16 +1404,15 @@ final class AppModel: NSObject, ObservableObject {
             snapshot.lastCaptureRegion = region
             ClipboardService.writeImage(img)
             showToast(L10n.isEnglish ? "Screenshot copied" : L10n.t("已复制截图"))
-            presentQuickAccess(image: img, kind: .screenshot, region: region)
         case .save(let img):
-            if saveCapturedImage(img) {
-                presentQuickAccess(image: img, kind: .screenshot, region: nil)
-            }
+            _ = saveCapturedImage(img)
         case .ocr(let img):
             NSApp.activate(ignoringOtherApps: true)
             openMemoryImage(img)
             runOCR()
             MainWindowPresenter.shared.show()
+        case .quickOCR(let img):
+            performQuickOCR(on: img)
         case .gif(let region):
             startGifRecording(region: region)
         case .scroll(let region):
@@ -1192,44 +1424,7 @@ final class AppModel: NSObject, ObservableObject {
         }
     }
 
-    // MARK: Quick Access / 采集结果
-
-    /// 截图/长截图/GIF 完成后的 Quick Access 浮层（会话内，不落盘）
-    private func presentQuickAccess(image: CGImage, kind: QuickAccessController.Kind,
-                                    fileURL: URL? = nil, region: CGRect?) {
-        guard snapshot.showQuickAccess else { return }
-        let content = QuickAccessController.Content(
-            image: image,
-            kind: kind,
-            fileURL: fileURL,
-            region: region,
-            onCopy: { [weak self] in
-                if let fileURL {
-                    ClipboardService.writeGIF(fileURL)
-                } else {
-                    ClipboardService.writeImage(image)
-                }
-                self?.showToast(L10n.t("已复制"))
-            },
-            onSave: { [weak self] in
-                self?.saveQuickAccess(image: image, fileURL: fileURL)
-            },
-            onPin: kind == .gif ? nil : { [weak self] in
-                self?.pinImage(image, region: region)
-            },
-            onEdit: { [weak self] in
-                self?.editCaptured(image: image, fileURL: fileURL)
-            },
-            onOCR: kind == .gif ? nil : { [weak self] in
-                guard let self else { return }
-                NSApp.activate(ignoringOtherApps: true)
-                self.openMemoryImage(image)
-                self.runOCR()
-                MainWindowPresenter.shared.show()
-            }
-        )
-        QuickAccessController.shared.show(content, duration: snapshot.quickAccessDuration)
-    }
+    // MARK: 采集结果
 
     /// 贴图：优先原位，再按可见屏幕约束
     private func pinImage(_ image: CGImage, region: CGRect?) {
@@ -1277,35 +1472,6 @@ final class AppModel: NSObject, ObservableObject {
         persistAnnotationStyles()
     }
 
-    private func saveQuickAccess(image: CGImage, fileURL: URL?) {
-        guard let fileURL else {
-            saveCapturedImage(image)
-            return
-        }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.gif]
-        panel.nameFieldStringValue = L10n.t("录屏 %d.gif", Int(Date().timeIntervalSince1970))
-        panel.canCreateDirectories = true
-        if let dir = snapshot.lastExportDirectory {
-            panel.directoryURL = URL(fileURLWithPath: dir, isDirectory: true)
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try ImageExporter.atomicCopy(from: fileURL, to: url)
-            snapshot.lastExportDirectory = url.deletingLastPathComponent().path
-            showToast(L10n.t("已保存：%@", url.lastPathComponent))
-        } catch {
-            showError(L10n.t("保存失败：%@", error.localizedDescription))
-        }
-    }
-
-    /// GIF 首帧缩略图（Quick Access 预览）
-    private func gifPreview(_ url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return ImageLoader.createThumbnail(source: source, maxPixel: 320)
-    }
-
     // MARK: 全屏 / 重复上次
 
     func captureFullScreen() {
@@ -1329,7 +1495,6 @@ final class AppModel: NSObject, ObservableObject {
                 self.snapshot.lastCaptureRegion = region
                 ClipboardService.writeImage(image)
                 self.showToast(L10n.t("全屏截图已复制"))
-                self.presentQuickAccess(image: image, kind: .screenshot, region: region)
             } catch {
                 self.showError(L10n.t("截图失败：%@", error.localizedDescription))
             }
@@ -1369,7 +1534,6 @@ final class AppModel: NSObject, ObservableObject {
                 self.snapshot.lastCaptureRegion = region
                 ClipboardService.writeImage(image)
                 self.showToast(L10n.t("已重复上次截图"))
-                self.presentQuickAccess(image: image, kind: .screenshot, region: region)
             } catch {
                 self.showError(L10n.t("截图失败：%@", error.localizedDescription))
             }
@@ -1384,7 +1548,7 @@ final class AppModel: NSObject, ObservableObject {
         }
         guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
-        CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
+        CaptureOverlayController.shared.begin(defaultAction: .copy,
                                               autoScroll: true,
                                               showCursor: snapshot.showCursorInCaptures) { [weak self] result in
             self?.isCaptureOverlayActive = false
@@ -1422,13 +1586,9 @@ final class AppModel: NSObject, ObservableObject {
             self.showToast(L10n.isEnglish
                            ? "Scrolling screenshot copied: \(image.width)×\(image.height)"
                            : L10n.t("长截图已生成并复制：%d×%d", image.width, image.height))
-            if self.snapshot.showQuickAccess {
-                self.presentQuickAccess(image: image, kind: .scroll, region: region)
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-                self.openMemoryImage(image)
-                MainWindowPresenter.shared.show()
-            }
+            NSApp.activate(ignoringOtherApps: true)
+            self.openMemoryImage(image)
+            MainWindowPresenter.shared.show()
         }
     }
 
@@ -1451,7 +1611,7 @@ final class AppModel: NSObject, ObservableObject {
         }
         guard ensureScreenRecordingPermission() else { return }
         isCaptureOverlayActive = true
-        CaptureOverlayController.shared.begin(defaultAction: snapshot.captureDefaultAction,
+        CaptureOverlayController.shared.begin(defaultAction: .copy,
                                               showCursor: snapshot.showCursorInCaptures,
                                               purpose: .gif) { [weak self] result in
             guard let self else { return }
@@ -1490,14 +1650,9 @@ final class AppModel: NSObject, ObservableObject {
             self.showToast(self.gifRecorder.reachedDurationLimit
                            ? L10n.t("已录满 5 分钟上限，GIF 已复制到剪贴板")
                            : L10n.t("GIF 已生成并复制到剪贴板"))
-            if self.snapshot.showQuickAccess, let preview = self.gifPreview(url) {
-                self.presentQuickAccess(image: preview, kind: .gif,
-                                        fileURL: url, region: region)
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-                self.openFile(url)   // 主窗口预览（GIF 自动播放）
-                MainWindowPresenter.shared.show()
-            }
+            NSApp.activate(ignoringOtherApps: true)
+            self.openFile(url)   // 主窗口预览（GIF 自动播放）
+            MainWindowPresenter.shared.show()
         }
         gifHUD.show(region: region,
                     stopAction: { [weak self] in self?.stopGifRecording() },
@@ -1618,7 +1773,7 @@ final class AppModel: NSObject, ObservableObject {
         case .reservedSystem:
             return L10n.t("该组合是系统保留快捷键，请换一个")
         case .duplicateFixed:
-            return L10n.t("该组合已被 GIF / 长截图 / 延时截图 / 贴图剪贴板使用")
+            return L10n.t("该组合已被 截屏识别文字 / GIF / 长截图 / 延时截图 / 贴图剪贴板使用")
         }
         let status = GlobalHotKeys.shared.updateCapture(spec)
         guard status.isOK else { return status.displayMessage }
@@ -1685,6 +1840,10 @@ final class AppModel: NSObject, ObservableObject {
                 return
             }
             toggleAnnotateMode()
+            return
+        }
+        if isOCRSelectionMode {
+            exitOCRSelectionMode()
             return
         }
         if isCropMode {

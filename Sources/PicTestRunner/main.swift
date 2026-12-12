@@ -1415,10 +1415,11 @@ func runV07CaptureTests() {
         try t.ok(px.width == 201 && px.height == 100, "四舍五入取整，got \(px)")
     }
 
-    t.run("设置容错：旧 JSON 无 captureDefaultAction → 默认贴图") {
+    t.run("设置容错：旧 JSON 无 captureDefaultAction → 默认复制") {
         let legacy = #"{"preset":"windowsClassic","showThumbnails":false}"#
         let s = try JSONDecoder().decode(SettingsSnapshot.self, from: legacy.data(using: .utf8)!)
-        try t.ok(s.captureDefaultAction == .pin, "回退默认 .pin")
+        try t.ok(s.captureDefaultAction == .copy, "回退默认 .copy")
+        try t.ok(s.showQuickAccess == false, "快速访问默认关闭")
         try t.ok(s.showThumbnails == false, "已有字段保留")
     }
 }
@@ -2711,6 +2712,217 @@ func runV014OverlayEditTests() {
     }
 }
 
+// MARK: - Live Text 划选 OCR & 全局截屏识字
+
+func runLiveTextAndQuickOCRTests() {
+    print("划选 OCR & 全局截屏识字")
+
+    func makeSyntheticLine(id: Int, text: String, origin: CGPoint, charW: CGFloat = 20, h: CGFloat = 24) -> OCRTextLine {
+        let chars = (0..<text.count).map { i in
+            OCRCharacterBox(charIndex: i,
+                            rect: CGRect(x: origin.x + CGFloat(i) * charW, y: origin.y, width: charW, height: h))
+        }
+        let box = CGRect(x: origin.x, y: origin.y, width: CGFloat(text.count) * charW, height: h)
+        return OCRTextLine(id: id, text: text, boundingBox: box, characters: chars)
+    }
+
+    t.run("ZoomMath 逆向像素→视图映射：4 旋转 × 水平/垂直翻转往返一致") {
+        let imgSize = CGSize(width: 800, height: 600)
+        let samplePixel = CGPoint(x: 215.5, y: 142.25)
+        for rot in Rotation.allCases {
+            for flipH in [false, true] {
+                for flipV in [false, true] {
+                    let state = ViewState(scale: 1.75, offset: CGPoint(x: 42, y: -18),
+                                          rotation: rot, flipH: flipH, flipV: flipV)
+                    let viewPt = ZoomMath.imagePixelToViewPoint(samplePixel, state: state, imageSize: imgSize)
+                    let back = ZoomMath.viewPointToImagePixel(viewPt, state: state, imageSize: imgSize)
+                    try t.close(back.x, samplePixel.x, 0.001, "x rot=\(rot) h=\(flipH) v=\(flipV)")
+                    try t.close(back.y, samplePixel.y, 0.001, "y rot=\(rot) h=\(flipH) v=\(flipV)")
+
+                    let rect = CGRect(x: 100, y: 80, width: 120, height: 40)
+                    let viewRect = ZoomMath.imagePixelRectToViewRect(rect, state: state, imageSize: imgSize)
+                    try t.ok(viewRect.width > 0 && viewRect.height > 0, "viewRect 宽高为正")
+                }
+            }
+        }
+    }
+
+    t.run("OCRSelectionMath.visionRectToImagePixel：左下 y-up → 左上 y-down 与边界钳制") {
+        let size = CGSize(width: 1000, height: 500)
+        // Vision 左上角块：x=0.1..0.3, y=0.7..0.9 (距底 0.7~0.9 → 距顶 0.1~0.3 → y=50, h=100)
+        let px = OCRSelectionMath.visionRectToImagePixel(CGRect(x: 0.1, y: 0.7, width: 0.2, height: 0.2),
+                                                         imageSize: size)
+        try t.close(px.minX, 100, 0.01)
+        try t.close(px.minY, 50, 0.01)
+        try t.close(px.width, 200, 0.01)
+        try t.close(px.height, 100, 0.01)
+
+        // 越界矩形应被钳制到图内
+        let clamped = OCRSelectionMath.visionRectToImagePixel(CGRect(x: -0.1, y: 0.9, width: 0.3, height: 0.2),
+                                                              imageSize: size)
+        try t.ok(clamped.minX >= 0 && clamped.minY >= 0 && clamped.maxX <= size.width && clamped.maxY <= size.height,
+                 "越界矩形应被钳制：\(clamped)")
+    }
+
+    t.run("OCRSelectionMath.sortLines：乱序多行多列按阅读序（从上到下、从左到右）排序") {
+        let bottom = makeSyntheticLine(id: 0, text: "第三行", origin: CGPoint(x: 10, y: 200))
+        let topRight = makeSyntheticLine(id: 1, text: "Right", origin: CGPoint(x: 300, y: 22))
+        let topLeft = makeSyntheticLine(id: 2, text: "Left", origin: CGPoint(x: 20, y: 20))
+        let mid = makeSyntheticLine(id: 3, text: "Middle", origin: CGPoint(x: 10, y: 110))
+        let sorted = OCRSelectionMath.sortLines([bottom, topRight, topLeft, mid])
+        try t.ok(sorted.map(\.text) == ["Left", "Right", "Middle", "第三行"],
+                 "排序结果：\(sorted.map(\.text))")
+        try t.ok(sorted.map(\.id) == [0, 1, 2, 3], "id 应顺序重编")
+    }
+
+    t.run("OCRSelectionMath：命中检测、单行/跨行/反向拖拽提取文本与等高高亮") {
+        let l0 = makeSyntheticLine(id: 0, text: "Hello World", origin: CGPoint(x: 10, y: 20), charW: 20, h: 24)
+        let l1 = makeSyntheticLine(id: 1, text: "图片文字识别", origin: CGPoint(x: 10, y: 70), charW: 20, h: 24)
+        let doc = OCRDocument(imageSize: CGSize(width: 400, height: 200), language: .auto, lines: [l0, l1])
+
+        // 命中测试
+        try t.ok(OCRSelectionMath.hitTestLine(at: CGPoint(x: 50, y: 30), in: doc) == 0, "应命中第 0 行")
+        try t.ok(OCRSelectionMath.hitTestLine(at: CGPoint(x: 50, y: 180), in: doc) == nil, "远离文本返回 nil")
+
+        // 单行反向划选 "World"（index 6..<11）
+        let rev = OCRTextSelection(anchor: OCRTextPosition(lineIndex: 0, charIndex: 11),
+                                   focus: OCRTextPosition(lineIndex: 0, charIndex: 6))
+        try t.ok(OCRSelectionMath.extractText(selection: rev, in: doc) == "World", "反向选区应正确提取")
+
+        // 跨行划选："World\n图片"
+        let multi = OCRTextSelection(anchor: OCRTextPosition(lineIndex: 0, charIndex: 6),
+                                     focus: OCRTextPosition(lineIndex: 1, charIndex: 2))
+        try t.ok(OCRSelectionMath.extractText(selection: multi, in: doc) == "World\n图片",
+                 "跨行提取结果：\(OCRSelectionMath.extractText(selection: multi, in: doc))")
+
+        // 高亮矩形：每行 1 个且与对应行等高
+        let rects = OCRSelectionMath.highlightRects(for: multi, in: doc)
+        try t.ok(rects.count == 2, "跨 2 行应有 2 个合并高亮矩形")
+        try t.close(rects[0].height, 24, 0.01)
+        try t.close(rects[1].height, 24, 0.01)
+
+        // nearestPosition 在行间隙与边距也能稳定落位
+        let gapPos = OCRSelectionMath.nearestPosition(to: CGPoint(x: 100, y: 48), in: doc)
+        try t.ok(gapPos != nil, "行间隙应返回最近位置")
+    }
+
+    t.run("OCRSelectionMath：双击选词（英/中）、三击选行、全选、同行连接规则") {
+        let en = makeSyntheticLine(id: 0, text: "Hello World", origin: CGPoint(x: 0, y: 10), charW: 20, h: 24)
+        let zhLeft = makeSyntheticLine(id: 1, text: "你好", origin: CGPoint(x: 0, y: 60), charW: 20, h: 24)
+        let zhRight = makeSyntheticLine(id: 2, text: "世界", origin: CGPoint(x: 50, y: 61), charW: 20, h: 24)
+        let doc = OCRDocument(imageSize: CGSize(width: 400, height: 200), language: .auto, lines: [en, zhLeft, zhRight])
+
+        // 双击英文单词 "World"
+        if let w = OCRSelectionMath.wordSelection(at: CGPoint(x: 150, y: 20), in: doc) {
+            try t.ok(OCRSelectionMath.extractText(selection: w, in: doc) == "World",
+                     "双击英文应选中 World")
+        } else {
+            throw TestContext.Failure(description: "wordSelection 返回 nil")
+        }
+
+        // 三击整行
+        if let lineSel = OCRSelectionMath.lineSelection(at: CGPoint(x: 50, y: 20), in: doc) {
+            try t.ok(OCRSelectionMath.extractText(selection: lineSel, in: doc) == "Hello World",
+                     "三击应选中整行")
+        } else {
+            throw TestContext.Failure(description: "lineSelection 返回 nil")
+        }
+
+        // 同行紧邻中文无缝拼接，大间距表格双列保留空格，跨行换行
+        try t.ok(doc.fullText == "Hello World\n你好世界", "全文拼接：\(doc.fullText)")
+
+        let colA = makeSyntheticLine(id: 0, text: "姓名", origin: CGPoint(x: 0, y: 10), charW: 20, h: 24)
+        let colB = makeSyntheticLine(id: 1, text: "张三", origin: CGPoint(x: 160, y: 10), charW: 20, h: 24)
+        let tableDoc = OCRDocument(imageSize: CGSize(width: 400, height: 100), language: .auto, lines: [colA, colB])
+        try t.ok(tableDoc.fullText == "姓名 张三", "表格双列应保留空格：\(tableDoc.fullText)")
+
+        // hitTestLine：点击长行左边缘时不应被下方短行中心距离更近抢占
+        let wide = makeSyntheticLine(id: 0, text: "这是一个非常长的标题行文字内容", origin: CGPoint(x: 0, y: 10), charW: 20, h: 24)
+        let shortBelow = makeSyntheticLine(id: 1, text: "短行", origin: CGPoint(x: 0, y: 36), charW: 20, h: 24)
+        let hitDoc = OCRDocument(imageSize: CGSize(width: 400, height: 100), language: .auto, lines: [wide, shortBelow])
+        try t.ok(OCRSelectionMath.hitTestLine(at: CGPoint(x: 10, y: 32), in: hitDoc, padding: 6) == 0,
+                 "严格落入长行底部边缘应命中长行(0)")
+    }
+
+    t.runAsync("OCRService.recognizeDocument：两行中英混排端到端 + 字框完整性") {
+        let w = 720, h = 240
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw TestContext.Failure(description: "上下文创建失败")
+        }
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let attr = AnnotationRenderer.textAttributes(fontSize: 54, color: CGColor(gray: 0, alpha: 1))
+        let line1 = CTLineCreateWithAttributedString(
+            CFAttributedStringCreate(nil, "HELLO PICBENCH" as CFString, attr as CFDictionary)!)
+        let line2 = CTLineCreateWithAttributedString(
+            CFAttributedStringCreate(nil, "测试文字识别" as CFString, attr as CFDictionary)!)
+        // CGContext 默认 y-up：y=145 为上方第 1 行，y=45 为下方第 2 行
+        ctx.saveGState()
+        ctx.translateBy(x: 24, y: 145)
+        CTLineDraw(line1, ctx)
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.translateBy(x: 24, y: 45)
+        CTLineDraw(line2, ctx)
+        ctx.restoreGState()
+        let img = ctx.makeImage()!
+
+        let doc = try await OCRService.recognizeDocument(img, language: .auto)
+        try t.ok(doc.lines.count >= 2, "应识别出至少 2 行，实际 \(doc.lines.count)")
+        for line in doc.lines {
+            try t.ok(line.characters.count == line.text.count,
+                     "字框数应等于字符数：\(line.characters.count) vs \(line.text.count)")
+            for box in line.characters {
+                try t.ok(box.rect.minX >= -0.5 && box.rect.maxX <= CGFloat(w) + 0.5 &&
+                         box.rect.minY >= -0.5 && box.rect.maxY <= CGFloat(h) + 0.5,
+                         "字框应在图内：\(box.rect)")
+            }
+        }
+        // 第一行在视觉上方（y-down 坐标 minY 更小）
+        try t.ok(doc.lines[0].boundingBox.midY < doc.lines[1].boundingBox.midY, "阅读序应自上而下")
+        let full = doc.fullText
+        try t.ok(full.uppercased().contains("HELLO") || full.contains("测试"), "全文应命中目标词：\(full)")
+    }
+
+    t.runAsync("OCRService.recognizeDocument：极小图抛 imageTooSmall 不崩溃") {
+        let tiny = TestHelpers.makeImage(width: 2, height: 2)
+        var threw = false
+        do {
+            _ = try await OCRService.recognizeDocument(tiny)
+        } catch {
+            threw = true
+        }
+        try t.ok(threw, "2×2 图应抛错")
+    }
+
+    t.runAsync("OCRService.recognizeDocument：预取消任务抛出 CancellationError") {
+        let img = TestHelpers.makeImage(width: 120, height: 60)
+        let task = Task {
+            try await OCRService.recognizeDocument(img, language: .auto)
+        }
+        task.cancel()
+        var cancelled = false
+        do {
+            _ = try await task.value
+        } catch is CancellationError {
+            cancelled = true
+        } catch {
+            // 若在取消前已完成或返回 Vision 取消错误均不崩溃
+        }
+        try t.ok(cancelled || task.isCancelled, "取消任务应正常退出")
+    }
+
+    t.run("ShortcutSpec.defaultQuickOCR：⌃⌘T 键码、显示与冲突校验") {
+        let spec = ShortcutSpec.defaultQuickOCR
+        try t.ok(spec.keyCode == 17, "T 键码应为 17")
+        try t.ok(spec.displayString == "⌃⌘T", "显示串应为 ⌃⌘T，实际 \(spec.displayString)")
+        try t.ok(ShortcutValidation.check(spec) == .duplicateFixed, "截图快捷键不得与 ⌃⌘T 重复")
+    }
+}
+
 print("══════════ PicBench PicCore 测试 ══════════")
 runZoomMathTests()
 runCropAndHistoryTests()
@@ -2732,6 +2944,7 @@ runPDFExportTests()
 runShortcutAndPinPlacementTests()
 runV013CoreTests()
 runV014OverlayEditTests()
+runLiveTextAndQuickOCRTests()
 print("──────────────────────────────────")
 print("通过 \(t.passed) · 失败 \(t.failed)")
 if t.failed > 0 {

@@ -295,6 +295,9 @@ struct PicBenchApp: App {
                 Button(L10n.t("GIF 录制（选区）…")) { model.startGifSelection() }
                     .keyboardShortcut("g", modifiers: [.command, .control])
                     .disabled(model.isRecordingGif)
+                Button(L10n.t("截屏识别文字（选区）…")) { model.captureScreenOCR() }
+                    .keyboardShortcut("t", modifiers: [.command, .control])
+                    .disabled(model.isRecordingGif)
             }
 
             // 编辑
@@ -405,8 +408,11 @@ struct PicBenchApp: App {
                     .keyboardShortcut("b", modifiers: [.command, .option])
                     .disabled(model.composedImage == nil)
                 Divider()
-                Button(L10n.t("识别文字（OCR）…")) { model.runOCR() }
+                Button(L10n.t("划选图片文字（OCR）")) { model.toggleOCRSelectionMode() }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
+                    .disabled(model.composedImage == nil)
+                Button(L10n.t("识别全文（面板）…")) { model.openOCRSheet() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
                     .disabled(model.composedImage == nil || model.isRunningOCR)
                 Button(L10n.t("贴图置顶")) { model.pinCurrentImage() }
                     .keyboardShortcut("p", modifiers: [.option])
@@ -517,6 +523,11 @@ struct MenuBarContent: View {
             activate()
             AppModel.shared.captureScrollArea()
         }
+        Button(L10n.t("截屏识别文字（%@）", ShortcutSpec.defaultQuickOCR.displayString)) {
+            // 不预先 activate：保留原前台应用引用，识字完成后自动归还焦点方便直接 ⌘V
+            AppModel.shared.captureScreenOCR()
+        }
+        .disabled(AppModel.shared.isRecordingGif)
         Divider()
 
         Button(L10n.t("贴图剪贴板（%@）", ShortcutSpec.defaultPinClipboard.displayString)) {

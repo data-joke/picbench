@@ -63,11 +63,15 @@ struct MainWindow: View {
     private var viewerOverlays: some View {
         ZStack {
             AnnotationCanvasView(model: model)
+            OCRSelectionOverlayView(model: model)
             if model.isCropMode {
                 CropOverlay(model: model)
             }
             if model.isAnnotateMode {
                 AnnotationToolbar(model: model)
+            }
+            if model.isOCRSelectionMode {
+                OCRSelectionBar(model: model)
             }
             VStack(spacing: 0) {
                 Spacer()
@@ -150,6 +154,16 @@ struct MainWindow: View {
             }
             .help(L10n.t(model.isAnnotateMode ? L10n.t("退出标注（Esc）") : L10n.t("标注（箭头/文字/马赛克…）")))
             .accessibilityLabel(L10n.t("标注"))
+            .disabled(model.composedImage == nil)
+
+            Button {
+                model.toggleOCRSelectionMode()
+            } label: {
+                Image(systemName: "text.viewfinder")
+                    .foregroundStyle(model.isOCRSelectionMode ? Color.accentColor : Color.primary)
+            }
+            .help(model.isOCRSelectionMode ? L10n.t("退出划选文字（Esc）") : L10n.t("划选图片文字（⇧⌘T）"))
+            .accessibilityLabel(L10n.t("划选图片文字"))
             .disabled(model.composedImage == nil)
 
             Divider()

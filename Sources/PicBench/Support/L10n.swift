@@ -632,6 +632,28 @@ enum L10n {
 
         "自动（中英）": "Auto (Chinese + English)",
 
+        // 划选图片文字 OCR & 全局截屏识字
+        "划选图片文字": "Select Image Text",
+        "划选图片文字（OCR）": "Select Image Text (OCR)",
+        "划选图片文字（⇧⌘T）": "Select image text (⇧⌘T)",
+        "退出划选文字": "Exit text selection",
+        "退出划选文字（Esc）": "Exit text selection (Esc)",
+        "识别全文（面板）…": "Full-Text OCR Sheet…",
+        "全文面板": "Text Sheet",
+        "复制选中文字": "Copy Selected Text",
+        "正在识别文字…": "Recognizing text…",
+        "未识别到文字": "No text recognized",
+        "已选 %d 字": "Selected %d characters",
+        "划选图片文字 · 共 %d 行": "Drag to select text · %d lines",
+        "截屏识别文字": "Screen OCR",
+        "截屏识别文字（选区）…": "Screen OCR (Region)…",
+        "截屏识别文字（%@）": "Screen OCR (%@)",
+        "框选区域识别文字 · 单击窗口吸附 · Esc 取消": "Drag region to OCR & copy · Click window to snap · Esc to cancel",
+        "确定": "Confirm",
+        "确定：复制到剪贴板（⏎）": "Confirm: copy to clipboard (⏎)",
+        "该组合已被 截屏识别文字 / GIF / 长截图 / 延时截图 / 贴图剪贴板使用":
+            "This shortcut is used by Screen OCR / GIF / Scroll / Delayed / Pin Clipboard",
+
     ]
 }
 

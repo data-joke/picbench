@@ -168,4 +168,43 @@ public enum ZoomMath {
         let b = normalizedToPixel(CGPoint(x: rect.maxX, y: rect.maxY), rotation: rotation, flipH: flipH, flipV: flipV, imageSize: imageSize)
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
+
+    /// 原始图像像素坐标 → 展示系归一化坐标(0~1，左上原点)；与 `normalizedToPixel` 互逆
+    public static func pixelToNormalized(_ pixel: CGPoint, rotation: Rotation, flipH: Bool, flipV: Bool, imageSize: CGSize) -> CGPoint {
+        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
+        let px = pixel.x / imageSize.width
+        let py = pixel.y / imageSize.height
+        var x: CGFloat
+        var y: CGFloat
+        // 正向应用展示系旋转（顺时针）
+        switch rotation {
+        case .deg0:
+            x = px; y = py
+        case .deg90:
+            x = 1 - py; y = px
+        case .deg180:
+            x = 1 - px; y = 1 - py
+        case .deg270:
+            x = py; y = 1 - px
+        }
+        // 再应用展示系翻转
+        if flipH { x = 1 - x }
+        if flipV { y = 1 - y }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 原始图像像素坐标 → 视图坐标（y-down point）；与 `viewPointToImagePixel` 互逆
+    public static func imagePixelToViewPoint(_ pixel: CGPoint, state: ViewState, imageSize: CGSize) -> CGPoint {
+        let n = pixelToNormalized(pixel, rotation: state.rotation, flipH: state.flipH, flipV: state.flipV, imageSize: imageSize)
+        let d = ViewState.displayPixelSize(imageSize: imageSize, rotation: state.rotation)
+        return CGPoint(x: state.offset.x + n.x * d.width * state.scale,
+                       y: state.offset.y + n.y * d.height * state.scale)
+    }
+
+    /// 原始图像像素矩形 → 视图坐标矩形（自动归一化为正宽高）
+    public static func imagePixelRectToViewRect(_ rect: CGRect, state: ViewState, imageSize: CGSize) -> CGRect {
+        let a = imagePixelToViewPoint(CGPoint(x: rect.minX, y: rect.minY), state: state, imageSize: imageSize)
+        let b = imagePixelToViewPoint(CGPoint(x: rect.maxX, y: rect.maxY), state: state, imageSize: imageSize)
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
 }
