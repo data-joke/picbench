@@ -65,7 +65,7 @@ public enum SlideshowInterval: Double, CaseIterable, Codable, Sendable {
     public var displayName: String { "\(Int(rawValue)) 秒" }
 }
 
-/// GIF 录制帧率预设（档位即采集帧率；默认 10 = 此前固定值）
+/// GIF 录制帧率预设（档位即采集帧率；默认 15，1.1.0 及更早为 10）
 public enum GifFrameRate: Int, CaseIterable, Codable, Sendable {
     case fps5 = 5
     case fps10 = 10
@@ -149,8 +149,8 @@ public struct SettingsSnapshot: Codable, Equatable {
     public var captureDelay: Int = 3
     /// 截图/录制是否包含鼠标指针
     public var showCursorInCaptures: Bool = false
-    /// GIF 录制帧率 / 最大宽度（设置→截图；默认值即此前固定行为）
-    public var gifFrameRate: GifFrameRate = .fps10
+    /// GIF 录制帧率 / 最大宽度（设置→截图；帧率 1.1.0 及更早默认 10，宽度 720 = 原固定值）
+    public var gifFrameRate: GifFrameRate = .fps15
     public var gifMaxWidth: GifMaxWidth = .w720
     /// 用户在屏幕录制权限引导窗点过「暂不」：启动时不再自动弹，使用截图类功能时才弹
     public var screenRecordingPromptDismissed: Bool = false
@@ -206,7 +206,7 @@ public struct SettingsSnapshot: Codable, Equatable {
         quickAccessDuration = (try? c.decodeIfPresent(Double.self, forKey: .quickAccessDuration)) ?? 4
         captureDelay = (try? c.decodeIfPresent(Int.self, forKey: .captureDelay)) ?? 3
         showCursorInCaptures = (try? c.decodeIfPresent(Bool.self, forKey: .showCursorInCaptures)) ?? false
-        gifFrameRate = (try? c.decodeIfPresent(GifFrameRate.self, forKey: .gifFrameRate)) ?? .fps10
+        gifFrameRate = (try? c.decodeIfPresent(GifFrameRate.self, forKey: .gifFrameRate)) ?? .fps15
         gifMaxWidth = (try? c.decodeIfPresent(GifMaxWidth.self, forKey: .gifMaxWidth)) ?? .w720
         screenRecordingPromptDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .screenRecordingPromptDismissed)) ?? false
         lastCaptureRegion = (try? c.decodeIfPresent(CGRect.self, forKey: .lastCaptureRegion)) ?? nil

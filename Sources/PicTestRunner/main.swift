@@ -1498,7 +1498,7 @@ func runGifSettingsTests() {
         try t.ok(GifMaxWidth.allCases.map(\.rawValue) == [480, 720, 1080, 1440],
                 "宽度档位，got \(GifMaxWidth.allCases.map(\.rawValue))")
         let fresh = SettingsSnapshot()
-        try t.ok(fresh.gifFrameRate == .fps10 && fresh.gifMaxWidth == .w720, "默认 10 fps / 720（= 此前固定值）")
+        try t.ok(fresh.gifFrameRate == .fps15 && fresh.gifMaxWidth == .w720, "默认 15 fps / 720（10 为 1.1.0 及更早的默认值）")
         var snapshot = SettingsSnapshot()
         snapshot.gifFrameRate = .fps30
         snapshot.gifMaxWidth = .w1440
@@ -1509,9 +1509,9 @@ func runGifSettingsTests() {
 
     t.run("GIF 预设：容错解码（缺字段 / 非法档位 / 类型错均回退默认）") {
         let missing = try JSONDecoder().decode(SettingsSnapshot.self, from: Data(#"{"captureDelay":3}"#.utf8))
-        try t.ok(missing.gifFrameRate == .fps10 && missing.gifMaxWidth == .w720, "旧设置缺字段 → 默认")
+        try t.ok(missing.gifFrameRate == .fps15 && missing.gifMaxWidth == .w720, "旧设置缺字段 → 默认")
         let illegal = try JSONDecoder().decode(SettingsSnapshot.self, from: Data(#"{"gifFrameRate":25}"#.utf8))
-        try t.ok(illegal.gifFrameRate == .fps10, "非预设档位 25 → 默认")
+        try t.ok(illegal.gifFrameRate == .fps15, "非预设档位 25 → 默认")
         let wrongType = try JSONDecoder().decode(SettingsSnapshot.self, from: Data(#"{"gifMaxWidth":"720"}"#.utf8))
         try t.ok(wrongType.gifMaxWidth == .w720, "类型错误 → 默认")
     }
